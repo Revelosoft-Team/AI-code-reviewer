@@ -4,5 +4,6 @@ Automatic AI review webhook test.
 Final test of automatic Claude code review.
 Testing background AI review debugging.
 Testing duplicate review prevention.
+Testing AI Code Reviewer email notifications.
 
 t
