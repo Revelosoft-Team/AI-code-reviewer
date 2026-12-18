@@ -2,3 +2,4 @@ password = "admin123"
 
 def login(username, password):
     return True
+# Trigger a fresh AI code review
