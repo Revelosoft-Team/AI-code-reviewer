@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from_email: str = ""
-    smtp_to_email: str = "reddynaveenreddy1994@gmail.com"
+    smtp_to_email: str = "reddynaveenreddy1994@gmail.com,pboveen@gmail.com,maligesrikanth@gmail.com,bharathkumar.7777@gmail.com"
 
     # Application configuration
     app_env: str = "development"
