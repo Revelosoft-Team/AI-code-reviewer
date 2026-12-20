@@ -28,4 +28,4 @@ try:
 except Exception as error:
     print("Error:", error)
 
-X+y=10
+X+y=10opse
