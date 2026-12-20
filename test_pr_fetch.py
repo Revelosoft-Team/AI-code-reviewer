@@ -27,3 +27,5 @@ try:
 
 except Exception as error:
     print("Error:", error)
+
+X+y=10
