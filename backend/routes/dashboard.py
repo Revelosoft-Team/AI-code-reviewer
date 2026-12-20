@@ -7,7 +7,12 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select, desc, func
 
 from database.database import AsyncSessionLocal
-from database.models import ReviewedCommit, ReviewFinding, FindingStatusHistory
+from database.models import (
+    ReviewedCommit,
+    ReviewFinding,
+    FindingStatusHistory,
+    FindingVerification,
+)
 from backend.services.github_pr_service import GitHubPRService
 from database.repository import record_finding_status_change
 
@@ -732,3 +737,115 @@ async def get_owasp_analytics(
             status_code=500,
             detail="Unable to retrieve OWASP analytics",
         )
+
+@router.get("/verification-analytics")
+async def get_verification_analytics():
+    """Return analytics for all AI finding verification decisions."""
+
+    try:
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(
+                select(FindingVerification)
+            )
+
+            verifications = result.scalars().all()
+
+        allowed_statuses = {
+            "verified",
+            "rejected",
+            "inconclusive",
+        }
+
+        status_counts = {
+            status: 0 for status in allowed_statuses
+        }
+
+        repository_stats = {}
+
+        confidence_total = 0.0
+
+        for record in verifications:
+            status = (record.verification_status or "").lower()
+
+            if status not in allowed_statuses:
+                continue
+
+            status_counts[status] += 1
+            confidence_total += record.verification_confidence
+
+            repository = record.repository or "Unknown"
+
+            if repository not in repository_stats:
+                repository_stats[repository] = {
+                    "total_verifications": 0,
+                    "verified": 0,
+                    "rejected": 0,
+                    "inconclusive": 0,
+                    "confidence_total": 0.0,
+                }
+
+            data = repository_stats[repository]
+
+            data["total_verifications"] += 1
+            data[status] += 1
+            data["confidence_total"] += (
+                record.verification_confidence
+            )
+
+        total_verifications = sum(status_counts.values())
+
+        if total_verifications:
+            percentages = {
+                status: round(
+                    count / total_verifications * 100,
+                    2,
+                )
+                for status, count in status_counts.items()
+            }
+
+            average_confidence = round(
+                confidence_total / total_verifications,
+                4,
+            )
+        else:
+            percentages = {
+                status: 0.0
+                for status in allowed_statuses
+            }
+
+            average_confidence = 0.0
+
+        repositories = {}
+
+        for repository, data in repository_stats.items():
+            repositories[repository] = {
+                "total_verifications": data["total_verifications"],
+                "verified": data["verified"],
+                "rejected": data["rejected"],
+                "inconclusive": data["inconclusive"],
+                "average_confidence": round(
+                    data["confidence_total"]
+                    / data["total_verifications"],
+                    4,
+                ),
+            }
+
+        return {
+            "total_verifications": total_verifications,
+            "by_status": status_counts,
+            "verification_percentages": percentages,
+            "average_confidence": average_confidence,
+            "by_repository": repositories,
+        }
+
+    except Exception as error:
+        print(
+            "[DASHBOARD] Failed to fetch verification analytics:",
+            repr(error),
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve verification analytics",
+        )
+

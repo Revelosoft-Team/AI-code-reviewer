@@ -25,7 +25,6 @@ def test_four_agents_execute_concurrently(monkeypatch):
                 )
 
             try:
-                # Each agent must reach this point before any can continue.
                 barrier.wait(timeout=5)
 
                 return {
@@ -73,6 +72,23 @@ def test_four_agents_execute_concurrently(monkeypatch):
         make_fake_agent("quality_findings", "quality"),
     )
 
+    # Mock verification to avoid external Claude API calls.
+    def mock_verify_finding(finding, pr_context):
+        return {
+            **finding,
+            "verification": {
+                "verified": True,
+                "confidence": 0.99,
+                "reason": "Mock verification passed.",
+            },
+        }
+
+    monkeypatch.setattr(
+        review_graph,
+        "verify_finding",
+        mock_verify_finding,
+    )
+
     result = review_graph.run_multi_agent_review(
         {
             "title": "Parallel execution test",
@@ -83,4 +99,6 @@ def test_four_agents_execute_concurrently(monkeypatch):
 
     assert result["status"] == "completed"
     assert len(result["issues"]) == 4
+    assert len(result["verified_issues"]) == 4
+    assert len(result["rejected_issues"]) == 0
     assert maximum_concurrent_agents == 4

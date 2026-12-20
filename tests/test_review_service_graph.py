@@ -18,21 +18,63 @@ async def test_review_service_uses_langgraph_and_completes_workflow():
         "files": [],
     }
 
+    verified_issue = {
+        "severity": "high",
+        "title": "Test security finding",
+        "description": "Example security issue.",
+        "suggested_fix": "Apply the recommended fix.",
+        "filename": "app.py",
+        "line_number": 10,
+        "owasp_category": None,
+        "owasp_description": None,
+        "verification": {
+            "status": "verified",
+            "verified": True,
+            "confidence": 0.99,
+            "reason": "Evidence supports this finding.",
+        },
+    }
+
+    rejected_issue = {
+        "severity": "medium",
+        "title": "False positive finding",
+        "description": "Unsupported security issue.",
+        "suggested_fix": "No fix required.",
+        "filename": "utils.py",
+        "line_number": 20,
+        "verification": {
+            "status": "rejected",
+            "verified": False,
+            "confidence": 0.95,
+            "reason": "The finding is not supported.",
+        },
+    }
+
+    inconclusive_issue = {
+        "severity": "low",
+        "title": "Inconclusive finding",
+        "description": "Insufficient evidence.",
+        "suggested_fix": "Review manually.",
+        "filename": "service.py",
+        "line_number": 30,
+        "verification": {
+            "status": "inconclusive",
+            "verified": False,
+            "confidence": 0.50,
+            "reason": "More context is required.",
+        },
+    }
+
     ai_result = {
         "status": "completed",
         "summary": "Multi-agent review completed.",
-        "issues": [
-            {
-                "severity": "high",
-                "title": "Test security finding",
-                "description": "Example security issue.",
-                "suggested_fix": "Apply the recommended fix.",
-                "filename": "app.py",
-                "line_number": 10,
-                "owasp_category": None,
-                "owasp_description": None,
-            }
-        ],
+        "verification_summary": (
+            "Verified: 1, Rejected: 1, Inconclusive: 1."
+        ),
+        "issues": [verified_issue],
+        "verified_issues": [verified_issue],
+        "rejected_issues": [rejected_issue],
+        "inconclusive_issues": [inconclusive_issue],
     }
 
     service.github_service.get_review_context = MagicMock(
@@ -66,6 +108,10 @@ async def test_review_service_uses_langgraph_and_completes_workflow():
             new_callable=AsyncMock,
         ) as mock_save_findings,
         patch(
+            "backend.services.review_service.save_finding_verifications",
+            new_callable=AsyncMock,
+        ) as mock_save_verifications,
+        patch(
             "backend.services.review_service.save_reviewed_commit",
             new_callable=AsyncMock,
         ) as mock_save_commit,
@@ -81,10 +127,22 @@ async def test_review_service_uses_langgraph_and_completes_workflow():
 
     mock_save_findings.assert_awaited_once()
 
+    mock_save_verifications.assert_awaited_once()
+
+    saved_verifications = (
+        mock_save_verifications.await_args.kwargs["verification_results"]
+    )
+
+    assert len(saved_verifications) == 3
+
     mock_save_commit.assert_awaited_once()
 
     service.github_service.post_review_comment.assert_called_once()
 
+    # Only verified findings should be published and returned as issues.
     assert result["status"] == "completed"
     assert len(result["issues"]) == 1
+    assert result["verified_count"] == 1
+    assert result["rejected_count"] == 1
+    assert result["inconclusive_count"] == 1
     assert result["summary"] == "Multi-agent review completed."

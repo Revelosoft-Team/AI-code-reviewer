@@ -5,6 +5,7 @@ from sqlalchemy import (
     String,
     DateTime,
     Text,
+    Float,
     UniqueConstraint,
 )
 from sqlalchemy.sql import func
@@ -72,6 +73,42 @@ class ReviewFinding(Base):
     )
 
 
+class FindingVerification(Base):
+    """Store all AI finding verification decisions."""
+
+    __tablename__ = "finding_verifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    repository = Column(String, nullable=False, index=True)
+    pr_number = Column(Integer, nullable=False, index=True)
+    commit_sha = Column(String, nullable=False, index=True)
+
+    finding_title = Column(String, nullable=False)
+    severity = Column(String, nullable=True)
+    filename = Column(String, nullable=True)
+    line_number = Column(Integer, nullable=True)
+
+    verification_status = Column(
+        String,
+        nullable=False,
+        index=True,
+    )
+
+    verification_confidence = Column(
+        Float,
+        nullable=False,
+    )
+
+    verification_reason = Column(Text, nullable=False)
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
 class FindingStatusHistory(Base):
     __tablename__ = "finding_status_history"
 
@@ -79,8 +116,10 @@ class FindingStatusHistory(Base):
     finding_id = Column(Integer, nullable=False, index=True)
     old_status = Column(String, nullable=True)
     new_status = Column(String, nullable=False)
+
     changed_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
     )
+

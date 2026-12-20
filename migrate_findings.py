@@ -1,12 +1,16 @@
 
 import asyncio
+
 from sqlalchemy import text
-from database.database import engine
+
+from database.database import engine, Base
+from database import models  # Register all SQLAlchemy models
 
 
 async def migrate():
     async with engine.begin() as connection:
 
+        # Preserve existing review_findings migration.
         result = await connection.run_sync(
             lambda conn: conn.exec_driver_sql(
                 "PRAGMA table_info(review_findings)"
@@ -33,7 +37,12 @@ async def migrate():
             )
             print("Added resolved_at column")
 
-        print("Finding table migration successful")
+        # Create missing tables without recreating existing tables.
+        await connection.run_sync(
+            Base.metadata.create_all
+        )
+
+        print("Finding verification table migration successful")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import {
   getFindingTrends,
   getRepositoryHealth,
   getOwaspAnalytics,
+  getVerificationAnalytics,
 } from "./services/api";
 
 function App() {
@@ -43,6 +44,9 @@ function App() {
   const [owaspAnalytics, setOwaspAnalytics] = useState(null);
   const [owaspLoading, setOwaspLoading] = useState(true);
   const [owaspError, setOwaspError] = useState("");
+  const [verificationAnalytics, setVerificationAnalytics] = useState(null);
+  const [verificationLoading, setVerificationLoading] = useState(true);
+  const [verificationError, setVerificationError] = useState("");
   const [owaspDays, setOwaspDays] = useState(30);
 
   const [severityFilter, setSeverityFilter] = useState("");
@@ -202,6 +206,27 @@ function App() {
   useEffect(() => {
     loadOwaspAnalytics();
   }, [loadOwaspAnalytics]);
+
+
+const loadVerificationAnalytics = useCallback(async () => {
+  setVerificationLoading(true);
+
+  try {
+    const data = await getVerificationAnalytics();
+    setVerificationAnalytics(data);
+    setVerificationError("");
+  } catch (error) {
+    setVerificationError(
+      error.message || "Unable to load verification analytics"
+    );
+  } finally {
+    setVerificationLoading(false);
+  }
+}, []);
+
+useEffect(() => {
+  loadVerificationAnalytics();
+}, [loadVerificationAnalytics]);
 
   const handleFindingStatus = async (finding) => {
     setBusyFindingId(finding.id);
@@ -1054,6 +1079,132 @@ function App() {
     );
   }
 
+
+  function renderVerificationAnalytics() {
+    const total = verificationAnalytics?.total_verifications ?? 0;
+    const statuses = verificationAnalytics?.by_status ?? {};
+    const percentages =
+      verificationAnalytics?.verification_percentages ?? {};
+
+    const metrics = [
+      {
+        label: "Verified findings",
+        count: statuses.verified ?? 0,
+        percentage: percentages.verified ?? 0,
+        color: "text-emerald-300",
+        bar: "bg-emerald-400",
+      },
+      {
+        label: "Rejected findings",
+        count: statuses.rejected ?? 0,
+        percentage: percentages.rejected ?? 0,
+        color: "text-red-300",
+        bar: "bg-red-400",
+      },
+      {
+        label: "Inconclusive findings",
+        count: statuses.inconclusive ?? 0,
+        percentage: percentages.inconclusive ?? 0,
+        color: "text-amber-300",
+        bar: "bg-amber-400",
+      },
+    ];
+
+    return (
+      <section className="mt-8 rounded-xl border border-slate-800 bg-[#111c30] p-5 md:p-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold text-white">
+              AI Finding Verification Analytics
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Evidence-based verification results from the LangGraph workflow
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={loadVerificationAnalytics}
+            disabled={verificationLoading}
+            className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+          >
+            {verificationLoading ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
+
+        {verificationLoading ? (
+          <p className="text-sm text-slate-400">
+            Loading verification analytics...
+          </p>
+        ) : verificationError ? (
+          <p role="alert" className="text-sm text-red-400">
+            Unable to load verification analytics: {verificationError}
+          </p>
+        ) : (
+          <>
+            <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-slate-800 p-4">
+                <p className="text-xs text-slate-400">
+                  Total verification decisions
+                </p>
+                <p className="mt-2 text-2xl font-bold text-white">
+                  {total}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 p-4">
+                <p className="text-xs text-slate-400">
+                  Average verification confidence
+                </p>
+                <p className="mt-2 text-2xl font-bold text-purple-300">
+                  {(
+                    (verificationAnalytics?.average_confidence ?? 0) * 100
+                  ).toFixed(1)}
+                  %
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-5">
+              {metrics.map((metric) => (
+                <div key={metric.label}>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <span className="text-sm text-slate-300">
+                      {metric.label}
+                    </span>
+                    <span className={`text-sm font-semibold ${metric.color}`}>
+                      {metric.count} ({Number(metric.percentage).toFixed(1)}%)
+                    </span>
+                  </div>
+
+                  <div className="h-3 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full ${metric.bar}`}
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, Number(metric.percentage) || 0)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {total === 0 && (
+              <p className="mt-5 text-xs text-slate-500">
+                No verification records are available yet. Run a new GitHub
+                pull request review to populate these analytics.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
+
+
   function renderDashboard() {
     return (
       <>
@@ -1073,6 +1224,7 @@ function App() {
         {renderRepositoryHealth()}
 
         {renderReviewTrends()}
+        {renderVerificationAnalytics()}
 
         <section className="mt-8 overflow-hidden rounded-xl border border-slate-800 bg-[#111c30]">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-5">

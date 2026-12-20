@@ -14,6 +14,7 @@ from ai_layer.agents import (
     code_quality_agent,
 )
 from ai_layer.validation import validate_findings
+from ai_layer.verification_agent import verify_finding
 
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,6 @@ def monitor_agent(agent_name, agent_function):
 
         try:
             result = agent_function(state)
-
             duration = time.perf_counter() - start_time
 
             logger.info(
@@ -85,12 +85,77 @@ def aggregate_findings(state: CodeReviewState) -> dict:
     }
 
 
+def verification_node(state: CodeReviewState) -> dict:
+    """Classify findings as verified, rejected, or inconclusive."""
+
+    issues = state.get("issues", [])
+    pr_context = state.get("pr_context", {})
+
+    verified_issues = []
+    rejected_issues = []
+    inconclusive_issues = []
+
+    logger.info(
+        "[VERIFICATION STARTED] Findings to verify: %d",
+        len(issues),
+    )
+
+    for issue in issues:
+        verified_finding = verify_finding(issue, pr_context)
+
+        verification = verified_finding.get("verification", {})
+
+        # Prefer the explicit three-way status.
+        # Fall back to the older boolean field for compatibility.
+        status = verification.get("status")
+
+        if status not in {"verified", "rejected", "inconclusive"}:
+            status = (
+                "verified"
+                if verification.get("verified") is True
+                else "rejected"
+            )
+
+        if status == "verified":
+            verified_issues.append(verified_finding)
+
+        elif status == "rejected":
+            rejected_issues.append(verified_finding)
+
+        else:
+            inconclusive_issues.append(verified_finding)
+
+    verification_summary = (
+        "Finding verification completed. "
+        f"Verified: {len(verified_issues)}, "
+        f"Rejected: {len(rejected_issues)}, "
+        f"Inconclusive: {len(inconclusive_issues)}, "
+        f"Total reviewed: {len(issues)}."
+    )
+
+    logger.info(
+        "[VERIFICATION COMPLETED] Verified: %d | Rejected: %d | "
+        "Inconclusive: %d",
+        len(verified_issues),
+        len(rejected_issues),
+        len(inconclusive_issues),
+    )
+
+    return {
+        # Only verified findings continue to downstream publishing.
+        "issues": verified_issues,
+        "verified_issues": verified_issues,
+        "rejected_issues": rejected_issues,
+        "inconclusive_issues": inconclusive_issues,
+        "verification_summary": verification_summary,
+    }
+
+
 def create_review_graph():
     """Build and compile the parallel LangGraph workflow."""
 
     graph = StateGraph(CodeReviewState)
 
-    # Register the four independent specialized agents.
     graph.add_node(
         "security_review",
         monitor_agent("Security Agent", security_review_agent),
@@ -111,19 +176,23 @@ def create_review_graph():
         monitor_agent("Code Quality Agent", code_quality_agent),
     )
 
-    # Register the aggregation node.
     graph.add_node(
         "aggregate_findings",
         aggregate_findings,
     )
 
-    # Fan-out: launch all four agents from START.
+    graph.add_node(
+        "verification",
+        verification_node,
+    )
+
+    # Run the four specialized agents in parallel.
     graph.add_edge(START, "security_review")
     graph.add_edge(START, "bug_detection")
     graph.add_edge(START, "performance_review")
     graph.add_edge(START, "code_quality")
 
-    # Fan-in: wait for all four agents before aggregation.
+    # Wait for all agents before aggregation.
     graph.add_edge(
         [
             "security_review",
@@ -134,14 +203,12 @@ def create_review_graph():
         "aggregate_findings",
     )
 
-    # Finish after aggregation.
-    graph.add_edge("aggregate_findings", END)
+    # Verify aggregated findings.
+    graph.add_edge("aggregate_findings", "verification")
+
+    graph.add_edge("verification", END)
 
     return graph.compile()
-
-
-# Compile and initialize the graph once.
-
 
 
 def run_multi_agent_review(pr_context: dict) -> dict:
@@ -159,6 +226,10 @@ def run_multi_agent_review(pr_context: dict) -> dict:
         "quality_findings": [],
         "summary": "",
         "issues": [],
+        "verified_issues": [],
+        "rejected_issues": [],
+        "inconclusive_issues": [],
+        "verification_summary": "",
     }
 
     try:
@@ -168,15 +239,20 @@ def run_multi_agent_review(pr_context: dict) -> dict:
         total_duration = time.perf_counter() - start_time
 
         logger.info(
-            "[REVIEW COMPLETED] Total duration: %.2f seconds | Findings: %d",
+            "[REVIEW COMPLETED] Total duration: %.2f seconds | "
+            "Verified findings: %d",
             total_duration,
-            len(result["issues"]),
+            len(result.get("verified_issues", [])),
         )
 
         return {
             "status": "completed",
             "summary": result["summary"],
             "issues": result["issues"],
+            "verified_issues": result["verified_issues"],
+            "rejected_issues": result["rejected_issues"],
+            "inconclusive_issues": result["inconclusive_issues"],
+            "verification_summary": result["verification_summary"],
         }
 
     except Exception:
@@ -188,3 +264,4 @@ def run_multi_agent_review(pr_context: dict) -> dict:
         )
 
         raise
+

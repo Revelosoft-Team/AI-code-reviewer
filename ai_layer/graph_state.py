@@ -16,6 +16,12 @@ class CodeReviewState(TypedDict):
     performance_findings: list[dict[str, Any]]
     quality_findings: list[dict[str, Any]]
 
-    # Final aggregated review
+    # Aggregated findings
     summary: str
     issues: list[dict[str, Any]]
+
+    # Finding verification results
+    verified_issues: list[dict[str, Any]]
+    rejected_issues: list[dict[str, Any]]
+    inconclusive_issues: list[dict[str, Any]]
+    verification_summary: str

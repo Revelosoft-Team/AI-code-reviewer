@@ -116,3 +116,16 @@ export async function getOwaspAnalytics(days = 30) {
 
   return await response.json();
 }
+
+// Get AI finding verification analytics
+export async function getVerificationAnalytics() {
+  const response = await fetch(
+    `${API_BASE_URL}/api/dashboard/verification-analytics`
+  );
+
+  if (!response.ok) {
+    throw new Error("Unable to fetch verification analytics");
+  }
+
+  return await response.json();
+}
