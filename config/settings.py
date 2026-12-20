@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     github_app_id: str = ""
     github_private_key_path: str = "./private-key.pem"
     github_webhook_secret: str = ""
+    github_token: str = ""
 
     # Email configuration
     smtp_host: str = "smtp.gmail.com"
