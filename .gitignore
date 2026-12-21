@@ -1,10 +1,30 @@
 
+# Python virtual environment
 venv/
 __pycache__/
 *.pyc
+
+# Environment variables and secrets
 .env
+.env.*
+!.env.example
+
+# Private keys and certificates
 *.pem
+*.key
+
+# Python testing
 .pytest_cache/
+
+# Database files
 *.db
+
+# IDE configuration
 .idea/
 .vscode/
+
+# Node.js dependencies
+node_modules/
+
+# Project database
+code_reviewer.db

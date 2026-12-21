@@ -2,13 +2,14 @@
 import json
 
 from ai_layer.review_chain import review_code
+from ai_layer.validation import validate_findings
 
 
 class CodeReviewAgent:
     """Agent responsible for reviewing GitHub Pull Requests."""
 
     def review_pull_request(self, pr_context):
-        """Generate structured code review findings."""
+        """Generate and validate structured code review findings."""
 
         raw_review = review_code(
             pr_title=pr_context.get("title", ""),
@@ -21,8 +22,15 @@ class CodeReviewAgent:
         else:
             review_data = raw_review
 
+        if not isinstance(review_data, dict):
+            raise ValueError("AI review response must be a JSON object")
+
+        issues = review_data.get("issues", [])
+
+        validated_issues = validate_findings(issues)
+
         return {
             "status": "completed",
             "summary": review_data.get("summary", ""),
-            "issues": review_data.get("issues", []),
+            "issues": validated_issues,
         }
