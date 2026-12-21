@@ -234,7 +234,22 @@ def run_multi_agent_review(pr_context: dict) -> dict:
 
     try:
         active_graph = create_review_graph()
-        result = active_graph.invoke(initial_state)
+        result = active_graph.invoke(
+            initial_state,
+            config={
+                "run_name": "github_pull_request_code_review",
+                "tags": [
+                    "ai-code-reviewer",
+                    "github-pull-request",
+                    "multi-agent",
+                ],
+                "metadata": {
+                    "workflow": "parallel_multi_agent_code_review",
+                    "model_provider": "anthropic",
+                    "verification_enabled": True,
+                },
+            },
+        )
 
         total_duration = time.perf_counter() - start_time
 
