@@ -2,6 +2,9 @@
 from ai_layer.validation import validate_findings
 from sqlalchemy import select
 
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from database.models import WebhookDelivery
+
 from database.database import AsyncSessionLocal
 from database.models import (
     ReviewedCommit,
@@ -138,3 +141,71 @@ async def record_finding_status_change(
             )
         )
         await session.commit()
+
+
+async def register_webhook_delivery(
+    delivery_id,
+    event_type,
+    repository=None,
+):
+    """Atomically register a webhook delivery.
+
+    Returns True for a new delivery and False for a duplicate.
+    """
+
+    async with AsyncSessionLocal() as session:
+        statement = (
+            sqlite_insert(WebhookDelivery)
+            .values(
+                delivery_id=delivery_id,
+                event_type=event_type,
+                repository=repository,
+                status="received",
+            )
+            .on_conflict_do_nothing(
+                index_elements=["delivery_id"]
+            )
+        )
+
+        result = await session.execute(statement)
+        await session.commit()
+
+        return result.rowcount == 1
+
+
+async def update_webhook_delivery_status(
+    delivery_id,
+    status,
+):
+    """Update the processing status of a webhook delivery."""
+
+    allowed_statuses = {
+        "processing",
+        "completed",
+        "failed",
+    }
+
+    if status not in allowed_statuses:
+        raise ValueError("Invalid webhook delivery status")
+
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(WebhookDelivery).where(
+                WebhookDelivery.delivery_id == delivery_id
+            )
+        )
+
+        delivery = result.scalar_one_or_none()
+
+        if delivery is None:
+            return False
+
+        delivery.status = status
+
+        if status == "completed":
+            from datetime import datetime, timezone
+            delivery.completed_at = datetime.now(timezone.utc)
+
+        await session.commit()
+        return True
+

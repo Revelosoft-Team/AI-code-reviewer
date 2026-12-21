@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Text,
     Float,
+    Boolean,
     UniqueConstraint,
 )
 from sqlalchemy.sql import func
@@ -122,4 +123,42 @@ class FindingStatusHistory(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+
+class WebhookDelivery(Base):
+    """Track GitHub webhook deliveries and prevent replay."""
+
+    __tablename__ = "webhook_deliveries"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    delivery_id = Column(
+        String,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+
+    event_type = Column(String, nullable=False)
+
+    repository = Column(String, nullable=True)
+
+    status = Column(
+        String,
+        nullable=False,
+        default="received",
+        server_default="received",
+    )
+
+    received_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    completed_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
 

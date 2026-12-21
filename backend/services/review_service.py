@@ -32,6 +32,22 @@ class ReviewService:
             pr_number=pr_number,
         )
 
+        if (
+            not isinstance(pr_context, dict)
+            or not isinstance(pr_context.get("head_sha"), str)
+            or not pr_context["head_sha"].strip()
+            or not isinstance(pr_context.get("title"), str)
+            or not pr_context["title"].strip()
+            or not isinstance(pr_context.get("files"), list)
+            or not all(
+                isinstance(file, dict)
+                and isinstance(file.get("filename"), str)
+                and file["filename"].strip()
+                for file in pr_context["files"]
+            )
+        ):
+            raise ValueError("Invalid GitHub PR context")
+
         commit_id = pr_context["head_sha"]
         repository = f"{owner}/{repo}"
 
@@ -53,12 +69,45 @@ class ReviewService:
         # 3. Run the multi-agent review and verification workflow.
         ai_result = run_multi_agent_review(pr_context)
 
-        issues = ai_result.get("verified_issues", ai_result.get("issues", []))
+        if not isinstance(ai_result, dict):
+            raise ValueError("Invalid AI review response")
+
+        verified_issues = ai_result.get(
+            "verified_issues",
+            ai_result.get("issues", []),
+        )
+        rejected_issues = ai_result.get("rejected_issues", [])
+        inconclusive_issues = ai_result.get("inconclusive_issues", [])
+
+        # First: Validate collections
+        if not all(
+            isinstance(collection, list)
+            for collection in (
+                verified_issues,
+                rejected_issues,
+                inconclusive_issues,
+            )
+        ):
+            raise ValueError("Invalid AI issue collections")
+
+        # Second: Validate individual entries
+        if not all(
+            isinstance(issue, dict)
+            for collection in (
+                verified_issues,
+                rejected_issues,
+                inconclusive_issues,
+            )
+            for issue in collection
+        ):
+            raise ValueError("Invalid AI finding entries")
+
+        issues = verified_issues
 
         verification_results = (
-            ai_result.get("verified_issues", [])
-            + ai_result.get("rejected_issues", [])
-            + ai_result.get("inconclusive_issues", [])
+            verified_issues
+            + rejected_issues
+            + inconclusive_issues
         )
 
         # 4. Save all verification decisions.

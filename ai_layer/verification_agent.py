@@ -242,7 +242,59 @@ def verify_finding(issue: dict, pr_context: dict) -> dict:
             )
             content = re.sub(r"\s*```$", "", content)
 
-        result = json.loads(content)
+        if not content:
+            logger.error("Claude returned an empty verification response.")
+
+        elif not content.lstrip().startswith("{"):
+            logger.error(
+                "Claude returned a non-JSON response. Preview: %r",
+                content[:500],
+        )
+
+        
+        # Extract JSON even if Claude adds explanatory text.
+        result = None
+
+        if content:
+            decoder = json.JSONDecoder()
+
+            for index, character in enumerate(content):
+                if character != "{":
+                    continue
+
+                try:
+                    candidate, _ = decoder.raw_decode(
+                        content[index:]
+                    )
+
+                    if isinstance(candidate, dict):
+                        result = candidate
+                        break
+
+                except json.JSONDecodeError:
+                    continue
+
+        # Fail safely instead of crashing the complete review graph.
+        if result is None:
+            logger.warning(
+                "Claude did not return valid JSON. "
+                "Marking finding as inconclusive. Response: %r",
+                content[:500] if content else "",
+            )
+
+            result = {
+                "status": "inconclusive",
+                "verified": False,
+                "confidence": 0.0,
+                "reason": (
+                    "The verification model did not return a "
+                    "valid JSON response. Manual verification "
+                    "is required."
+                ),
+                "corrected_severity": validated_issue["severity"],
+                "suggested_fix": "",
+            }
+
 
         if not isinstance(result, dict):
             raise ValueError("Invalid verification response.")

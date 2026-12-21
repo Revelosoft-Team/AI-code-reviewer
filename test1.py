@@ -1,3 +1,3 @@
 x= 10
 y= 5
-print(x+Z)
+print(x+y)

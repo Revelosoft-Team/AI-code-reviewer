@@ -1,9 +1,10 @@
 
 import requests
+import re
 
 from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Path
 from sqlalchemy import select, desc, func
 
 from database.database import AsyncSessionLocal
@@ -96,7 +97,7 @@ async def get_review_history():
 async def get_review_findings(
     severity: str | None = Query(default=None),
     repository: str | None = Query(default=None),
-    pr_number: int | None = Query(default=None),
+    pr_number: int | None = Query(default=None, gt=0),
     status: str | None = Query(default=None),
 ):
     """Return AI findings with optional filters."""
@@ -106,14 +107,45 @@ async def get_review_findings(
             query = select(ReviewFinding)
 
             if severity:
+                allowed_severities = {
+                    "critical",
+                    "high",
+                    "medium",
+                    "low",
+                }
+
+                normalized_severity = severity.strip().lower()
+
+                if normalized_severity not in allowed_severities:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Invalid finding severity",
+                    )
+
                 query = query.where(
                     func.lower(ReviewFinding.severity)
-                    == severity.lower()
+                    == normalized_severity
                 )
 
-            if repository:
+            if repository is not None:
+                normalized_repository = repository.strip()
+
+                repository_pattern = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+
+                if (
+                    len(normalized_repository) > 255
+                    or not re.fullmatch(
+                        repository_pattern,
+                        normalized_repository,
+                    )
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Invalid repository format",
+                        )
+
                 query = query.where(
-                    ReviewFinding.repository == repository
+                    ReviewFinding.repository == normalized_repository
                 )
 
             if pr_number is not None:
@@ -159,7 +191,7 @@ async def get_review_findings(
 
 
 @router.patch("/findings/{finding_id}/resolve")
-async def resolve_finding(finding_id: int):
+async def resolve_finding(finding_id: int = Path(..., gt=0)):
     """Mark a finding as resolved."""
 
     try:
@@ -199,7 +231,7 @@ async def resolve_finding(finding_id: int):
 
 
 @router.patch("/findings/{finding_id}/reopen")
-async def reopen_finding(finding_id: int):
+async def reopen_finding(finding_id: int = Path(..., gt=0)):
     """Reopen a previously resolved finding."""
 
     try:
@@ -239,7 +271,7 @@ async def reopen_finding(finding_id: int):
 
 
 @router.get("/findings/{finding_id}/history")
-async def get_finding_status_history(finding_id: int):
+async def get_finding_status_history(finding_id: int = Path(..., gt=0)):
     """Return the status-change timeline for one finding."""
 
     try:
