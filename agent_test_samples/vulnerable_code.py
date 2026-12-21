@@ -1,32 +1,46 @@
 import hashlib
+import hmac
+import os
 import sqlite3
 
-# Intentionally hardcoded dummy credential for testing
-API_KEY = "TEST_ONLY_FAKE_API_KEY_12345"
 
-
-def get_user(username):
+def get_user(username: str):
     connection = sqlite3.connect("users.db")
-    cursor = connection.cursor()
 
-    # Vulnerability 1: SQL Injection
-    query = "SELECT * FROM users WHERE username = '" + username + "'"
-    cursor.execute(query)
+    try:
+        cursor = connection.cursor()
 
-    result = cursor.fetchone()
-    connection.close()
+        # Fixed: Parameterized query prevents SQL injection
+        query = "SELECT * FROM users WHERE username = ?"
+        cursor.execute(query, (username,))
 
-    return result
-
-
-def hash_password(password):
-    # Vulnerability 2: Weak password hashing
-    return hashlib.md5(password.encode()).hexdigest()
+        return cursor.fetchone()
+    finally:
+        connection.close()
 
 
-def authenticate(user_input, stored_password):
-    # Vulnerability 3: Insecure credential handling
-    if hash_password(user_input) == stored_password:
-        return True
+def hash_password(password: str, salt: bytes) -> bytes:
+    # Fixed: Use scrypt instead of MD5
+    return hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt,
+        n=16384,
+        r=8,
+        p=1,
+    )
 
-    return False
+
+def authenticate(
+    user_input: str,
+    stored_password: bytes,
+    salt: bytes,
+) -> bool:
+    calculated_hash = hash_password(user_input, salt)
+
+    # Fixed: Constant-time comparison
+    return hmac.compare_digest(calculated_hash, stored_password)
+
+
+def get_api_key() -> str:
+    # Fixed: Read secrets from environment variables
+    return os.environ.get("API_KEY", "")
