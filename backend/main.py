@@ -1,9 +1,12 @@
 
 from contextlib import asynccontextmanager
+from backend.routes.dashboard import router as dashboard_router
+from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi import FastAPI
 
 from backend.routes.webhook import router as webhook_router
+
 from database.database import init_db
 from database import models
 
@@ -19,6 +22,17 @@ app = FastAPI(
     description="Automated AI-powered GitHub code review",
     version="1.0.0",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "PATCH"],
+    allow_headers=["*"],
 )
 
 
@@ -38,3 +52,5 @@ async def health():
 
 
 app.include_router(webhook_router, prefix="/api")
+
+app.include_router(dashboard_router, prefix="/api/dashboard")

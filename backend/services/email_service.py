@@ -18,9 +18,27 @@ class EmailService:
     ):
         message = EmailMessage()
 
+        # Support both a single email and multiple email recipients
+        if isinstance(recipient_email, str):
+            recipients = [
+                email.strip()
+                for email in recipient_email.split(",")
+                if email.strip()
+            ]
+        else:
+            recipients = [
+                email.strip()
+                for email in recipient_email
+                if email.strip()
+            ]
+
+        if not recipients:
+            print("[EMAIL] No recipient email addresses configured.")
+            return
+
         message["Subject"] = f"AI Code Review Completed: PR #{pr_number}"
         message["From"] = settings.smtp_from_email
-        message["To"] = recipient_email
+        message["To"] = ", ".join(recipients)
 
         message.set_content(
             f"""
@@ -56,9 +74,15 @@ AI Code Reviewer Agent
                     settings.smtp_password
                 )
 
-                server.send_message(message)
+                server.send_message(
+                    message,
+                    to_addrs=recipients
+                )
 
-            print("[EMAIL] Review notification sent successfully!")
+            print(
+                f"[EMAIL] Review notification sent successfully "
+                f"to {len(recipients)} recipient(s)!"
+            )
 
         except Exception as error:
             print("[EMAIL] Failed to send notification:", repr(error))
