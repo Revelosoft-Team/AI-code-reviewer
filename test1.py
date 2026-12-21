@@ -1,4 +1,4 @@
 x= 10ghth
 gth
-print k
+print x
 
