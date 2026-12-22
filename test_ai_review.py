@@ -14,6 +14,7 @@ test_pr_context = {
             "deletions": 0,
             "patch": """@@ -0,0 +1,3 @@
 +password = "admin123"
+kilj
 +def login():
 +    return True
 """

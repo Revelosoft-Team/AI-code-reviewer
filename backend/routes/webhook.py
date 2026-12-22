@@ -14,6 +14,10 @@ from fastapi import (
 
 from config.settings import settings
 from backend.services.review_service import ReviewService
+from database.repository import (
+    register_webhook_delivery,
+    update_webhook_delivery_status,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -23,13 +27,13 @@ SUPPORTED_ACTIONS = {
     "synchronize",
     "reopened",
 }
+MAX_WEBHOOK_PAYLOAD_SIZE = 1 * 1024 * 1024  # 1 MB
 
 
 def verify_github_signature(
     payload: bytes,
-    signature: str | None
+    signature: str | None,
 ) -> bool:
-
     secret = settings.github_webhook_secret
 
     if not secret or not signature:
@@ -40,28 +44,33 @@ def verify_github_signature(
         + hmac.new(
             secret.encode("utf-8"),
             payload,
-            hashlib.sha256
+            hashlib.sha256,
         ).hexdigest()
     )
 
     return hmac.compare_digest(
         expected_signature,
-        signature
+        signature,
     )
 
 
+async def run_ai_review(owner, repo, pr_number, delivery_id):
+    """Run AI review and update webhook delivery status."""
 
+    repository = f"{owner}/{repo}"
 
-async def run_ai_review(owner, repo, pr_number):
-    """Run Claude review and publish inline comments."""
-
-    print(f"\n[AI REVIEW] Started for {owner}/{repo} PR #{pr_number}")
+    print(
+        f"\n[AI REVIEW] Started for "
+        f"{repository} PR #{pr_number}"
+    )
 
     try:
-        service = ReviewService()
+        await update_webhook_delivery_status(
+            delivery_id,
+            "processing",
+        )
 
-        print("[AI REVIEW] Fetching PR and changed files...")
-        print("[AI REVIEW] Sending changes to Claude...")
+        service = ReviewService()
 
         result = await service.review_pull_request(
             owner=owner,
@@ -70,22 +79,38 @@ async def run_ai_review(owner, repo, pr_number):
         )
 
         if result.get("status") == "skipped":
-            print("[AI REVIEW] Skipped:", result.get("message"))
-            return
+            print(
+                "[AI REVIEW] Skipped:",
+                result.get("message"),
+            )
 
-        print("\n[AI REVIEW] Review completed successfully!")
-        print("[AI REVIEW] Summary:", result.get("summary", ""))
-        print(
-            "[AI REVIEW] Inline comments:",
-            result["inline_comments_count"]
+        else:
+            print("\n[AI REVIEW] Review completed successfully!")
+            print("[AI REVIEW] Summary:", result.get("summary", ""))
+            print(
+                "[AI REVIEW] Inline comments:",
+                result.get("inline_comments_count", 0),
+            )
+            print(
+                "[AI REVIEW] Comment URL:",
+                result.get("comment_url", ""),
+            )
+
+        await update_webhook_delivery_status(
+            delivery_id,
+            "completed",
         )
-        print("[AI REVIEW] Comment URL:", result["comment_url"])
 
-    except Exception as error:
-        print("\n[AI REVIEW] FAILED:", repr(error))
-        logger.exception("Background AI review failed")
+    except Exception:
+        await update_webhook_delivery_status(
+            delivery_id,
+            "failed",
+        )
 
-
+        logger.exception(
+            "Background AI review failed for delivery %s",
+            delivery_id,
+        )
 
 
 @router.post("/webhook", status_code=202)
@@ -94,84 +119,177 @@ async def github_webhook(
     background_tasks: BackgroundTasks,
     x_github_event: str = Header(default=""),
     x_github_delivery: str = Header(default=""),
-    x_hub_signature_256: str = Header(default="")
+    x_hub_signature_256: str = Header(default=""),
 ):
+        # Reject oversized requests using Content-Length when available.
+    content_length = request.headers.get("content-length")
 
-    payload = await request.body()
+    if content_length:
+        try:
+            if int(content_length) > MAX_WEBHOOK_PAYLOAD_SIZE:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Webhook payload too large",
+                )
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Content-Length header",
+            )
 
-    # 1. Verify GitHub signature
+    # Enforce the limit while reading the actual request body.
+    payload_buffer = bytearray()
+
+    async for chunk in request.stream():
+        if len(payload_buffer) + len(chunk) > MAX_WEBHOOK_PAYLOAD_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail="Webhook payload too large",
+            )
+
+        payload_buffer.extend(chunk)
+
+    payload = bytes(payload_buffer)
+
+    # 1. Verify GitHub signature.
     if not verify_github_signature(
         payload,
-        x_hub_signature_256
+        x_hub_signature_256,
     ):
         raise HTTPException(
             status_code=401,
-            detail="Invalid GitHub webhook signature"
+            detail="Invalid GitHub webhook signature",
         )
 
-    # 2. Parse JSON
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError:
+    # 2. Validate delivery ID.
+    if not x_github_delivery.strip() or len(x_github_delivery.strip()) > 100:
         raise HTTPException(
             status_code=400,
-            detail="Invalid JSON payload"
+            detail="Missing or invalid GitHub delivery ID",
         )
 
-    # 3. Handle ping
+        # 3. Parse and validate JSON structure.
+    try:
+        data = json.loads(payload)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid JSON payload",
+        )
+
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Webhook payload must be a JSON object",
+        )
+
+    # 4. Handle ping.
     if x_github_event == "ping":
         return {
             "status": "success",
-            "message": "GitHub webhook connection verified"
+            "message": "GitHub webhook connection verified",
         }
 
-    # 4. Ignore other events
+    # 5. Ignore unsupported events.
     if x_github_event != "pull_request":
         return {
             "status": "ignored",
-            "event": x_github_event
+            "event": x_github_event,
         }
 
-    # 5. Check Pull Request action
+    # 6. Validate PR action.
     action = data.get("action")
 
     if action not in SUPPORTED_ACTIONS:
         return {
             "status": "ignored",
-            "action": action
+            "action": action,
         }
 
-    # 6. Extract PR information
-    pull_request = data.get("pull_request", {})
-    repository = data.get("repository", {})
+        # 7. Extract and validate repository and PR information.
+    pull_request = data.get("pull_request")
+    repository_data = data.get("repository")
 
-    pr_number = pull_request.get("number")
-    repo_name = repository.get("full_name")
-    author = pull_request.get("user", {}).get("login")
-
-    if not pr_number or not repo_name:
+    if not isinstance(pull_request, dict):
         raise HTTPException(
             status_code=400,
-            detail="Missing repository or PR information"
+            detail="Invalid pull request structure",
+        )
+
+    if not isinstance(repository_data, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid repository structure",
+        )
+
+    user_data = pull_request.get("user")
+
+    if not isinstance(user_data, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid pull request user structure",
+        )
+
+    pr_number = pull_request.get("number")
+    repo_name = repository_data.get("full_name")
+    author = user_data.get("login")
+
+    if (
+        not isinstance(pr_number, int)
+        or isinstance(pr_number, bool)
+        or pr_number <= 0
+        or not isinstance(repo_name, str)
+        or repo_name.count("/") != 1
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Missing or invalid repository or PR information",
         )
 
     owner, repo = repo_name.split("/", 1)
 
+    if not owner or not repo:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid repository name",
+        )
+
+    # 8. Atomically register the delivery.
+    is_new_delivery = await register_webhook_delivery(
+        delivery_id=x_github_delivery,
+        event_type=x_github_event,
+        repository=repo_name,
+    )
+
+    if not is_new_delivery:
+        logger.warning(
+            "Duplicate GitHub webhook delivery ignored: %s",
+            x_github_delivery,
+        )
+
+        return {
+            "status": "duplicate",
+            "message": "Webhook delivery already received",
+            "delivery_id": x_github_delivery,
+        }
+
     logger.info(
-        "Received PR event: delivery=%s repo=%s pr=%s action=%s author=%s",
+        "Received PR event: delivery=%s repo=%s pr=%s "
+        "action=%s author=%s",
         x_github_delivery,
         repo_name,
         pr_number,
         action,
-        author
+        author,
     )
 
-    # 7. Schedule AI review in the background
+    # 9. Schedule AI review.
     background_tasks.add_task(
         run_ai_review,
         owner,
         repo,
         pr_number,
+        x_github_delivery,
     )
 
     return {
@@ -180,4 +298,5 @@ async def github_webhook(
         "repository": repo_name,
         "pull_request_number": pr_number,
         "action": action,
+        "delivery_id": x_github_delivery,
     }

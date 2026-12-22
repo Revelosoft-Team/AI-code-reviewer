@@ -17,3 +17,7 @@ pytest-asyncio
 PyJWT
 requests
 anthropic
+
+
+langgraph
+langsmith
